@@ -2,6 +2,14 @@
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
 
+> **Maintenance fork for HA 2026.8+** — this fork lives at
+> [`dryob/ha-eufy-robovac-s1-pro`](https://github.com/dryob/ha-eufy-robovac-s1-pro).
+> It carries the upstream PR #23 fix for the `VacuumEntityFeature.BATTERY`
+> import crash plus a follow-up that drops the deprecated `battery_level`
+> property (HA 2026.9). Battery data is still reported via
+> `BatteryPercentageSensor`. See [`FORK.md`](./FORK.md) for the commit list
+> and rebase instructions.
+
 ## Overview
 
 This custom integration enables control of the Eufy RoboVac S1 Pro through Home Assistant.
