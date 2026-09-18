@@ -347,31 +347,6 @@ class RobovacVacuum(CoordinatorEntity, StateVacuumEntity):
         return VacuumActivity.IDLE
 
     @property
-    def battery_level(self) -> int | None:
-        """Returns the battery level as a percentage"""
-        if self.coordinator.data:
-            # S1 Pro uses DPS 8 for battery level (confirmed from logs)
-            value = self.coordinator.data.get("8")
-            if value is not None:
-                try:
-                    battery = int(value)
-                    if 0 <= battery <= 100:
-                        return battery
-                except (ValueError, TypeError):
-                    pass
-            
-            # Fallback to DPS 163
-            value = self.coordinator.data.get("163")
-            if value is not None:
-                try:
-                    battery = int(value)
-                    if 0 <= battery <= 100:
-                        return battery
-                except (ValueError, TypeError):
-                    pass
-        return None
-
-    @property
     def state_attributes(self) -> dict[str, Any]:
         """Return the state attributes of the vacuum."""
         attrs = super().state_attributes or {}
