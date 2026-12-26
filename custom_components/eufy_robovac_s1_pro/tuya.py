@@ -653,19 +653,26 @@ class TuyaDevice:
     async def async_connect(self, callback=None):
         if self._connected:
             return
-        sock = socket.socket(family=socket.AF_INET, type=socket.SOCK_STREAM)
-        sock.settimeout(self.timeout)
-        _LOGGER.debug(f"Connecting to {self}")
-        try:
-            sock.connect((self.host, self.port))
-        except socket.timeout as e:
-            raise ConnectionTimeoutException("Connection timed out") from e
-        self.reader, self.writer = await asyncio.open_connection(sock=sock)
-        self._connected = True
 
-        asyncio.ensure_future(self._async_handle_message())
-        asyncio.ensure_future(self._async_ping())
-        asyncio.ensure_future(self.async_get(callback))
+        # Concurrent sends must wait for the same stream setup to finish.
+        if not hasattr(self, "_connect_lock"):
+            self._connect_lock = asyncio.Lock()
+        async with self._connect_lock:
+            if self._connected:
+                return
+            _LOGGER.debug(f"Connecting to {self}")
+            try:
+                async with asyncio.timeout(self.timeout):
+                    self.reader, self.writer = await asyncio.open_connection(
+                        self.host, self.port, family=socket.AF_INET
+                    )
+            except TimeoutError as e:
+                raise ConnectionTimeoutException("Connection timed out") from e
+            self._connected = True
+
+            asyncio.ensure_future(self._async_handle_message())
+            asyncio.ensure_future(self._async_ping())
+            asyncio.ensure_future(self.async_get(callback))
 
     async def async_disconnect(self):
         _LOGGER.debug(f"Disconnected from {self}")
