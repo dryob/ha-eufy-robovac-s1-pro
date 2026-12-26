@@ -1,7 +1,7 @@
 {
     "domain": "eufy_robovac_s1_pro",
     "name": "Eufy RoboVac S1 Pro",
-    "documentation": "https://github.com/tkoba1974/ha-eufy-robovac-s1-pro",
+    "documentation": "https://github.com/dryob/ha-eufy-robovac-s1-pro",
     "issue_tracker": "https://github.com/tkoba1974/ha-eufy-robovac-s1-pro/issues",
     "codeowners": ["@tkoba1974"],
     "requirements": ["requests>=2.31.0", "cryptography>=41.0.0"],
