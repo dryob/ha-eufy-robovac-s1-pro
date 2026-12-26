@@ -9,6 +9,7 @@ from datetime import timedelta
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
 
 from .const import CONF_COORDINATOR, CONF_DISCOVERED_DEVICES, DOMAIN, PLATFORMS
 from .coordinators import EufyTuyaDataUpdateCoordinator
@@ -22,9 +23,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """
     Set up Eufy Vacuum entities from a config entry.
     """
-
-    hass.data.setdefault(DOMAIN, {})
-    hass.data[DOMAIN].setdefault(entry.entry_id, {})
 
     username = entry.data[CONF_EMAIL]
     password = entry.data[CONF_PASSWORD]
@@ -40,17 +38,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         homes = await hass.async_add_executor_job(tuya_session.list_homes)
         logger.debug("Retrieved Tuya homes")
 
-        hass.data[DOMAIN][entry.entry_id].setdefault(CONF_DISCOVERED_DEVICES, {})
-
         detected_devices = await discover()
         logger.debug("Local device discovery completed")
 
+        has_candidates = False
+        matched_devices = {}
         for home in homes:
             devices_for_home = await hass.async_add_executor_job(tuya_session.list_devices, home["groupId"])
 
             for device in devices_for_home:
                 device_id = device["devId"]
                 local_key = device["localKey"]
+                has_candidates = True
                 logger.debug("Checking for a local device match")
 
                 # Fix KeyError: use pop with default value None
@@ -79,9 +78,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         logger.warning("Initial device refresh failed (%s)", type(e).__name__)
                         # Still add the device, it might come online later
 
-                    hass.data[DOMAIN][entry.entry_id][CONF_DISCOVERED_DEVICES][hass_entity_id] = {
-                        CONF_COORDINATOR: coordinator
-                    }
+                    matched_devices[hass_entity_id] = {CONF_COORDINATOR: coordinator}
                 else:
                     logger.warning("No matching device found on the local network")
 
@@ -89,6 +86,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         logger.error("Eufy device setup failed (%s)", type(e).__name__)
         raise
     else:
+        if has_candidates and not matched_devices:
+            hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+            raise ConfigEntryNotReady("No matching devices found on the local network")
+
+        domain_data = hass.data.setdefault(DOMAIN, {})
+        entry_data = domain_data.setdefault(entry.entry_id, {})
+        entry_data[CONF_DISCOVERED_DEVICES] = matched_devices
+
         # Forward the setup to each platform - use the correct method
         # Try the newer API first, then fallback to older methods
         try:
