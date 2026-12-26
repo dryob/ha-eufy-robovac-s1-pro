@@ -4,113 +4,163 @@ Quick and dirty module to support Eufy S1 Pro.
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
-from .const import CONF_COORDINATOR, CONF_DISCOVERED_DEVICES, DOMAIN, PLATFORMS
+from .const import (
+    CONF_COORDINATOR,
+    CONF_DEVICE_ID,
+    CONF_DISCOVERED_DEVICES,
+    CONF_LOCAL_DEVICES,
+    CONF_LOCAL_KEY,
+    DOMAIN,
+    PLATFORMS,
+)
 from .coordinators import EufyTuyaDataUpdateCoordinator
 from .discovery import discover
 from .eufy_local_id_grabber.clients import EufyHomeSession, TuyaAPISession
+from .tuya import InvalidKey
 
 logger = logging.getLogger(__name__)
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """
-    Set up Eufy Vacuum entities from a config entry.
-    """
+def _stored_devices(entry: ConfigEntry) -> Mapping:
+    """Read a per-home device map or a single stored device ID and key."""
+    devices = entry.data.get(CONF_LOCAL_DEVICES)
+    if isinstance(devices, Mapping) and devices:
+        return devices
+    device_id = entry.data.get(CONF_DEVICE_ID)
+    local_key = entry.data.get(CONF_LOCAL_KEY)
+    if isinstance(device_id, str) and device_id and local_key:
+        return {device_id: {CONF_DEVICE_ID: device_id, CONF_LOCAL_KEY: local_key}}
+    return {}
 
-    username = entry.data[CONF_EMAIL]
-    password = entry.data[CONF_PASSWORD]
 
-    client = EufyHomeSession(username, password)
+async def _async_cloud_devices(hass: HomeAssistant, entry: ConfigEntry) -> dict:
+    """Fetch only the identifiers and local keys needed for subsequent LAN setups."""
+    if not entry.data.get(CONF_EMAIL) or not entry.data.get(CONF_PASSWORD):
+        raise ConfigEntryNotReady("Account information is required to retrieve local keys")
 
+    devices = {}
     try:
+        client = EufyHomeSession(entry.data[CONF_EMAIL], entry.data[CONF_PASSWORD])
         user_info = await hass.async_add_executor_job(client.get_user_info)
-        logger.debug("Retrieved Eufy user information")
-
-        tuya_session = TuyaAPISession(username=f'eh-{user_info["id"]}', country_code=user_info["phone_code"])
-
+        tuya_session = TuyaAPISession(
+            username=f'eh-{user_info["id"]}', country_code=user_info["phone_code"]
+        )
         homes = await hass.async_add_executor_job(tuya_session.list_homes)
-        logger.debug("Retrieved Tuya homes")
-
-        detected_devices = await discover()
-        logger.debug("Local device discovery completed")
-
-        has_candidates = False
-        matched_devices = {}
         for home in homes:
-            devices_for_home = await hass.async_add_executor_job(tuya_session.list_devices, home["groupId"])
-
+            group_id = home["groupId"]
+            devices_for_home = await hass.async_add_executor_job(tuya_session.list_devices, group_id)
             for device in devices_for_home:
                 device_id = device["devId"]
-                local_key = device["localKey"]
-                has_candidates = True
-                logger.debug("Checking for a local device match")
+                devices[f"{group_id}-{device_id}"] = {
+                    CONF_DEVICE_ID: device_id,
+                    CONF_LOCAL_KEY: device.get("localKey"),
+                }
+    except OSError:
+        raise ConfigEntryNotReady("Unable to retrieve local keys from the cloud") from None
+    return devices
 
-                # Fix KeyError: use pop with default value None
-                discovered_device = detected_devices.pop(device_id, None)
-                if discovered_device:
-                    device_ip = discovered_device["ip"]
 
-                    logger.debug("Found a matching local device")
+async def _async_match_devices(
+    hass: HomeAssistant, devices: Mapping, detected: dict, matched: dict
+) -> set[str]:
+    """Set up LAN matches and return the IDs with missing or rejected keys."""
+    needs_keys = set()
+    for entity_id, device in devices.items():
+        if not isinstance(device, Mapping) or not all(
+            isinstance(device.get(field), str) and device[field]
+            for field in (CONF_DEVICE_ID, CONF_LOCAL_KEY)
+        ):
+            needs_keys.add(entity_id)
+            continue
+        device_id = device[CONF_DEVICE_ID]
+        discovered = detected.get(device_id)
+        if not discovered or not discovered.get("ip"):
+            continue
 
-                    hass_entity_id = f'{home["groupId"]}-{device["devId"]}'
+        try:
+            coordinator = EufyTuyaDataUpdateCoordinator(
+                hass,
+                logger=logger,
+                name=DOMAIN,
+                update_interval=timedelta(seconds=30),
+                host=discovered["ip"],
+                device_id=device_id,
+                local_key=device[CONF_LOCAL_KEY],
+            )
+        except (InvalidKey, ConfigEntryAuthFailed):
+            needs_keys.add(entity_id)
+            continue
 
-                    coordinator = EufyTuyaDataUpdateCoordinator(
-                        hass,
-                        logger=logger,
-                        name=DOMAIN,
-                        update_interval=timedelta(seconds=30),
-                        host=device_ip,
-                        device_id=device_id,
-                        local_key=local_key,
-                    )
+        try:
+            await coordinator.async_config_entry_first_refresh()
+        except Exception as e:
+            # Home Assistant can wrap a failed first refresh in ConfigEntryNotReady.
+            if isinstance(e, (InvalidKey, ConfigEntryAuthFailed)) or isinstance(e.__cause__, InvalidKey):
+                needs_keys.add(entity_id)
+                continue
+            logger.warning("Initial device refresh failed (%s)", type(e).__name__)
 
-                    # Try to get initial data, but don't fail if it doesn't work
-                    try:
-                        await coordinator.async_config_entry_first_refresh()
-                    except Exception as e:
-                        logger.warning("Initial device refresh failed (%s)", type(e).__name__)
-                        # Still add the device, it might come online later
+        # Keep successful coordinators if another device needs fresh keys.
+        detected.pop(device_id)
+        matched[entity_id] = {CONF_COORDINATOR: coordinator}
+    return needs_keys
 
-                    matched_devices[hass_entity_id] = {CONF_COORDINATOR: coordinator}
-                else:
-                    logger.warning("No matching device found on the local network")
 
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Set up Eufy Vacuum entities from a config entry."""
+    matched_devices = {}
+    try:
+        cached = _stored_devices(entry)
+        devices = cached or await _async_cloud_devices(hass, entry)
+        detected = await discover()
+        needs_keys = await _async_match_devices(hass, devices, detected, matched_devices)
+        if cached and needs_keys:
+            devices = await _async_cloud_devices(hass, entry)
+            if not devices:
+                raise ConfigEntryNotReady("No replacement local keys available")
+            # A refresh for one home must not replace another home's working keys.
+            devices.update({key: value for key, value in cached.items() if key not in needs_keys})
+            needs_keys = await _async_match_devices(hass, devices, detected, matched_devices)
+        if needs_keys:
+            raise ConfigEntryNotReady("Unable to obtain usable local keys")
+        if devices and devices != cached:
+            hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_LOCAL_DEVICES: devices})
+        if devices and not matched_devices:
+            raise ConfigEntryNotReady("No matching devices found on the local network")
+    except ConfigEntryNotReady:
+        if not matched_devices:
+            hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+            raise
+        logger.warning("Unable to refresh local keys for some devices")
     except Exception as e:
         logger.error("Eufy device setup failed (%s)", type(e).__name__)
         raise
-    else:
-        if has_candidates and not matched_devices:
-            hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
-            raise ConfigEntryNotReady("No matching devices found on the local network")
 
-        domain_data = hass.data.setdefault(DOMAIN, {})
-        entry_data = domain_data.setdefault(entry.entry_id, {})
-        entry_data[CONF_DISCOVERED_DEVICES] = matched_devices
+    domain_data = hass.data.setdefault(DOMAIN, {})
+    entry_data = domain_data.setdefault(entry.entry_id, {})
+    entry_data[CONF_DISCOVERED_DEVICES] = matched_devices
 
-        # Forward the setup to each platform - use the correct method
-        # Try the newer API first, then fallback to older methods
-        try:
-            # For Home Assistant 2023.8+
-            await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-        except AttributeError:
-            # Fallback for single platform setup
-            for platform in PLATFORMS:
-                try:
-                    hass.async_create_task(
-                        hass.config_entries.async_forward_entry_setup(entry, platform)
-                    )
-                except Exception as e:
-                    logger.error("Platform setup failed (%s)", type(e).__name__)
-                    # Continue with other platforms even if one fails
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except AttributeError:
+        # Fallback for single platform setup
+        for platform in PLATFORMS:
+            try:
+                hass.async_create_task(
+                    hass.config_entries.async_forward_entry_setup(entry, platform)
+                )
+            except Exception as e:
+                logger.error("Platform setup failed (%s)", type(e).__name__)
 
-        return True
+    return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
