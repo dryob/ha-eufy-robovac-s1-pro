@@ -450,13 +450,10 @@ class Message:
             self.encrypt = True
 
     def __repr__(self):
-        return "{}({}, {!r}, {!r}, {})".format(
-            self.__class__.__name__,
-            hex(self.command),
-            self.payload,
-            self.sequence,
-            f"<Device {self.device}>" if self.device else None,
-        )
+        return f"<{type(self).__name__}>"
+
+    def __str__(self):
+        return "Tuya message"
 
     def hex(self):
         return self.bytes().hex()
@@ -570,15 +567,13 @@ class Message:
             try:
                 payload_text = payload_data.decode("utf8")
             except UnicodeDecodeError as e:
-                _LOGGER.debug(payload_data.hex())
-                _LOGGER.error(e)
+                _LOGGER.error("Tuya message decoding failed (%s)", type(e).__name__)
                 raise MessageDecodeFailed() from e
             try:
                 payload = json.loads(payload_text)
             except json.decoder.JSONDecodeError as e:
                 # data may be encrypted
-                _LOGGER.debug(payload_data.hex())
-                _LOGGER.error(e)
+                _LOGGER.error("Tuya message decoding failed (%s)", type(e).__name__)
                 raise MessageDecodeFailed() from e
 
         return cls(command, payload, sequence)
@@ -639,16 +634,10 @@ class TuyaDevice:
         self._connected = False
 
     def __repr__(self):
-        return "{}({!r}, {!r}, {!r}, {!r})".format(
-            self.__class__.__name__,
-            self.device_id,
-            self.host,
-            self.port,
-            self.cipher.key,
-        )
+        return f"<{type(self).__name__}>"
 
     def __str__(self):
-        return f"{self.device_id} ({self.host}:{self.port})"
+        return "Tuya device"
 
     async def async_connect(self, callback=None):
         if self._connected:
@@ -660,7 +649,7 @@ class TuyaDevice:
         async with self._connect_lock:
             if self._connected:
                 return
-            _LOGGER.debug(f"Connecting to {self}")
+            _LOGGER.debug("Connecting to Tuya device")
             try:
                 async with asyncio.timeout(self.timeout):
                     self.reader, self.writer = await asyncio.open_connection(
@@ -675,7 +664,7 @@ class TuyaDevice:
             asyncio.ensure_future(self.async_get(callback))
 
     async def async_disconnect(self):
-        _LOGGER.debug(f"Disconnected from {self}")
+        _LOGGER.debug("Disconnected from Tuya device")
         self._connected = False
         self.last_pong = 0
         if self.writer is not None:
@@ -712,7 +701,7 @@ class TuyaDevice:
 
     async def async_update_state(self, state_message, _):
         self._dps.update(state_message.payload["dps"])
-        _LOGGER.info(f"Received updated state {self}: {self._dps}")
+        _LOGGER.info("Received Tuya device state update")
 
     @property
     def state(self):
@@ -726,18 +715,18 @@ class TuyaDevice:
         try:
             response_data = await self.reader.readuntil(MAGIC_SUFFIX_BYTES)
         except OSError as e:
-            _LOGGER.error(f"Connection to {self} failed: {e}")
+            _LOGGER.error("Tuya connection failed (%s)", type(e).__name__)
             asyncio.ensure_future(self.async_disconnect())
             return
 
         try:
             message = Message.from_bytes(response_data, self.cipher)
         except InvalidMessage as e:
-            _LOGGER.error(f"Invalid message from {self}: {e}")
+            _LOGGER.error("Invalid Tuya message (%s)", type(e).__name__)
         except MessageDecodeFailed as e:
-            _LOGGER.error(f"Failed to decrypt message from {self}")
+            _LOGGER.error("Tuya message decoding failed (%s)", type(e).__name__)
         else:
-            _LOGGER.debug(f"Received message from {self}: {message}")
+            _LOGGER.debug("Received Tuya message")
             for c in self._handlers.get(message.command, []):
                 asyncio.ensure_future(c(message, self))
 
@@ -745,7 +734,7 @@ class TuyaDevice:
 
     async def _async_send(self, message, retries=4):
         await self.async_connect()
-        _LOGGER.debug(f"Sending to {self}: {message}")
+        _LOGGER.debug("Sending Tuya message")
         try:
             self.writer.write(message.bytes())
         except (socket.timeout, OSError) as e:
