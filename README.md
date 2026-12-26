@@ -1,4 +1,4 @@
-# [Eufy RoboVac S1 Pro - Home Assistant Integration](https://github.com/tkoba1974/ha-eufy-robovac-s1-pro)
+# [Eufy RoboVac S1 Pro - Home Assistant Integration](https://github.com/dryob/ha-eufy-robovac-s1-pro)
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
 
@@ -40,7 +40,7 @@ It is designed for **local-only operation**: after the initial setup (which requ
 1. Open HACS
 2. Click on "Integrations"
 3. Click the three dots menu in the top right and select "Custom repositories"
-4. Add repository URL `https://github.com/tkoba1974/ha-eufy-robovac-s1-pro`
+4. Add the maintenance fork URL `https://github.com/dryob/ha-eufy-robovac-s1-pro`
 5. Select "Integration" as the category
 6. Click "Add"
 7. Search for "Eufy RoboVac S1 Pro" in HACS and install it
@@ -48,7 +48,7 @@ It is designed for **local-only operation**: after the initial setup (which requ
 
 ### Manual Installation
 
-1. Download this repository
+1. Download the [maintenance fork](https://github.com/dryob/ha-eufy-robovac-s1-pro)
 2. Copy the `custom_components/eufy_robovac_s1_pro` folder to your Home Assistant's `config/custom_components/` directory
 3. Restart Home Assistant
 
@@ -123,7 +123,9 @@ The reset is technically reachable: per the Eufy/Tuya cloud `consumable.proto` (
 
 ## Contributing
 
-Please report bugs and feature requests via [Issues](https://github.com/tkoba1974/ha-eufy-robovac-s1-pro/issues).
+The integration's issue link opens the [upstream issue tracker](https://github.com/tkoba1974/ha-eufy-robovac-s1-pro/issues). Use it only for bugs that also affect the upstream integration or feature requests for that project.
+
+GitHub Issues is disabled for this maintenance fork. For problems specific to the fork, see [Troubleshooting](#troubleshooting). Please do not report them upstream.
 
 Pull requests are welcome!
 
@@ -159,8 +161,7 @@ The v1.0.4 conclusion that consumable status was unavailable was a misread of DP
 
 ## Credits
 
-This project is based on:
-- [ha-eufy-robovac-g10-hybrid](https://github.com/Rjevski/ha-eufy-robovac-g10-hybrid)
+This maintenance fork is based on [tkoba1974/ha-eufy-robovac-s1-pro](https://github.com/tkoba1974/ha-eufy-robovac-s1-pro), which in turn is based on [ha-eufy-robovac-g10-hybrid](https://github.com/Rjevski/ha-eufy-robovac-g10-hybrid).
 
 ## License
 
