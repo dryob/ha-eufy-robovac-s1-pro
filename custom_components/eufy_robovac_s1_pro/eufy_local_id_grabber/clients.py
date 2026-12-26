@@ -139,9 +139,9 @@ class EufyHomeSession:
                     self.base_url = new_base_url
                     return
 
-                attempt_results.append(f"{path}: HTTP {resp.status_code}, body={resp.text[:200]}")
+                attempt_results.append(f"HTTP {resp.status_code:d}")
             except Exception as e:
-                attempt_results.append(f"{path}: Exception: {e}")
+                attempt_results.append(type(e).__name__)
 
         raise Exception(
             f"Eufy API login failed on all endpoints. "
@@ -301,7 +301,7 @@ class TuyaAPISession:
         data = resp.json()
 
         if "result" not in data:
-            raise Exception(f"No 'result' key in the response - the entire response is {data}.")
+            raise Exception("Tuya API response is missing the 'result' key.")
 
         return data["result"]
 

@@ -33,42 +33,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     try:
         user_info = await hass.async_add_executor_job(client.get_user_info)
-        logger.debug("Eufy user info: %s", user_info)
-        #
-        # eufy_device_list = await hass.async_add_executor_job(client.get_devices)
-        # logger.debug("Eufy device list: %s", eufy_device_list)
+        logger.debug("Retrieved Eufy user information")
 
         tuya_session = TuyaAPISession(username=f'eh-{user_info["id"]}', country_code=user_info["phone_code"])
 
         homes = await hass.async_add_executor_job(tuya_session.list_homes)
-        logger.debug("Tuya homes: %s", homes)
+        logger.debug("Retrieved Tuya homes")
 
         hass.data[DOMAIN][entry.entry_id].setdefault(CONF_DISCOVERED_DEVICES, {})
 
         detected_devices = await discover()
-        logger.debug("Detected devices on local network: %s", list(detected_devices.keys()))
+        logger.debug("Local device discovery completed")
 
         for home in homes:
             devices_for_home = await hass.async_add_executor_job(tuya_session.list_devices, home["groupId"])
 
             for device in devices_for_home:
-                logger.debug("Got Tuya device in home group %s: %s", home["groupId"], device)
-
                 device_id = device["devId"]
                 local_key = device["localKey"]
-                
-                logger.debug("Looking for device_id '%s' in detected devices", device_id)
+                logger.debug("Checking for a local device match")
 
                 # Fix KeyError: use pop with default value None
                 discovered_device = detected_devices.pop(device_id, None)
                 if discovered_device:
                     device_ip = discovered_device["ip"]
 
-                    logger.debug(
-                        "Found matching discovered device at %s for device ID %s",
-                        device_ip,
-                        device_id,
-                    )
+                    logger.debug("Found a matching local device")
 
                     hass_entity_id = f'{home["groupId"]}-{device["devId"]}'
 
@@ -86,28 +76,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     try:
                         await coordinator.async_config_entry_first_refresh()
                     except Exception as e:
-                        logger.warning(
-                            "Could not get initial data for device %s at %s: %s",
-                            device_id,
-                            device_ip,
-                            e,
-                        )
+                        logger.warning("Initial device refresh failed (%s)", type(e).__name__)
                         # Still add the device, it might come online later
 
                     hass.data[DOMAIN][entry.entry_id][CONF_DISCOVERED_DEVICES][hass_entity_id] = {
                         CONF_COORDINATOR: coordinator
                     }
                 else:
-                    logger.warning(
-                        "Could not find device %s on the local network. "
-                        "Available devices: %s. Device may be offline or on a different network.",
-                        device_id,
-                        list(detected_devices.keys()) if detected_devices else "none",
-                    )
+                    logger.warning("No matching device found on the local network")
 
-    except Exception:
-        # TODO: raise proper exception
-        logger.exception("Exception when trying to get initial user info and devices")
+    except Exception as e:
+        logger.error("Eufy device setup failed (%s)", type(e).__name__)
         raise
     else:
         # Forward the setup to each platform - use the correct method
@@ -123,7 +102,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         hass.config_entries.async_forward_entry_setup(entry, platform)
                     )
                 except Exception as e:
-                    logger.error("Failed to setup platform %s: %s", platform, e)
+                    logger.error("Platform setup failed (%s)", type(e).__name__)
                     # Continue with other platforms even if one fails
 
         return True
@@ -147,7 +126,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 )
             )
         except Exception as e:
-            logger.error("Error unloading platforms: %s", e)
+            logger.error("Platform unload failed (%s)", type(e).__name__)
             unload_ok = False
     
     if unload_ok:

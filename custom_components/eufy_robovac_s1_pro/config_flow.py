@@ -28,8 +28,8 @@ class EufyVacuumConfigFlow(ConfigFlow, domain=DOMAIN):
 
             try:
                 await self.hass.async_add_executor_job(client.get_user_info)
-            except Exception:
-                logger.exception("Error when logging in with %s", username)
+            except Exception as e:
+                logger.error("Eufy login failed (%s)", type(e).__name__)
 
                 # TODO: proper exception handling
                 errors["username"] = errors["password"] = "Username or password is incorrect"
